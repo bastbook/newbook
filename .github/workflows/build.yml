@@ -7,6 +7,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    # 【核心修复 1】在全局设置环境变量，强制所有底层命令自动接受许可
+    env:
+      ANDROID_ACCEPT_SDK_LICENSE: 1
     steps:
       - uses: actions/checkout@v4
 
@@ -24,29 +27,24 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
-      - name: Auto-accept Android SDK Licenses
-        run: |
-          # 方法1: 预创建许可证文件，绕过sdkmanager的交互式提示
-          mkdir -p $ANDROID_HOME/licenses
-          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > $ANDROID_HOME/licenses/android-sdk-license
-          echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > $ANDROID_HOME/licenses/android-sdk-preview-license
-          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > $ANDROID_HOME/licenses/google-tv-preview-license
-          
-          # 方法2: 使用printf命令自动输入'y'，并兼容新旧版sdkmanager路径
-          printf 'y\ny\ny\ny\ny\ny\n' | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || printf 'y\ny\ny\ny\ny\ny\n' | $ANDROID_HOME/tools/bin/sdkmanager --licenses || true
-
       - name: Configure and Build with Buildozer
         run: |
           buildozer init
+          
+          # 修改依赖
           sed -i 's/# requirements = python3,kivy/requirements = python3,kivy,bleak,pyjnius/' buildozer.spec
+          
+          # 修改权限
           sed -i 's/# android.permissions = INTERNET/android.permissions = BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION/' buildozer.spec
+          
+          # 修改 API
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # 双保险：在spec文件中强制开启自动接受许可
-          echo "android.accept_sdk_license = True" >> buildozer.spec
-          echo "android.skip_update = False" >> buildozer.spec
+          # 【核心修复 2】直接替换 spec 文件中控制许可协议的那一行
+          sed -i 's/# android.accept_sdk_license = False/android.accept_sdk_license = True/' buildozer.spec
           
+          # 执行打包
           buildozer -v android debug
 
       - name: Upload APK
