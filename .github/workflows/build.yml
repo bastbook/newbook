@@ -1,0 +1,45 @@
+name: Build Android APK
+
+on: 
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+          
+      - name: Install Buildozer
+        run: |
+          pip3 install --user --upgrade buildozer cython
+
+      - name: Configure and Build with Buildozer
+        run: |
+          # 初始化配置文件
+          buildozer init
+          
+          # 修改配置：添加 bleak 依赖和安卓蓝牙权限
+          sed -i 's/# requirements = python3,kivy/requirements = python3,kivy,bleak,pyjnius/' buildozer.spec
+          sed -i 's/# android.permissions = INTERNET/android.permissions = BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION/' buildozer.spec
+          sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
+          sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
+          
+          # 执行打包（这会下载一堆环境，耗时较长）
+          buildozer -v android debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bledoor-apk
+          path: bin/*.apk
