@@ -24,6 +24,11 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
+      - name: Auto-accept Android SDK Licenses
+        run: |
+          # 自动同意 SDK 许可（兼容新版 cmdline-tools 路径，防止 SIGPIPE 中断）
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+
       - name: Configure and Build with Buildozer
         run: |
           buildozer init
@@ -32,11 +37,9 @@ jobs:
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # 【新增步骤 1】自动接受 SDK 许可协议
-          echo "y" | $ANDROID_HOME/tools/bin/sdkmanager --licenses || true
-          
-          # 【新增步骤 2】在 buildozer.spec 中明确设置自动接受许可
+          # 强制 Buildozer 内部也使用自动许可，并避免不必要的更新检查
           echo "android.accept_sdk_license = True" >> buildozer.spec
+          echo "android.skip_update = False" >> buildozer.spec
           
           buildozer -v android debug
 
