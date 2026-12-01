@@ -21,22 +21,24 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # 【核心修复 1】在 Buildozer 私有目录里，亲手造出它想要的老旧目录结构
+      # 【修正版】路径绝对精准的 SDK 伪装环境
       - name: Pre-build Buildozer SDK environment
         run: |
           echo "正在为 Buildozer 伪造完美的 SDK 环境..."
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_DIR"
           
-          # 1. 下载最新的命令行工具
+          # 下载最新的命令行工具
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmdline-tools.zip
           unzip -q /tmp/cmdline-tools.zip -d /tmp/
           
-          # 2. 把工具塞进它非要找的 tools 目录里
+          # 【核心修正】把工具精准塞进它非要找的 tools 目录里
           mkdir -p "$SDK_DIR/tools/bin"
-          cp -r /tmp/cmdline-tools/* "$SDK_DIR/tools/bin/"
+          mkdir -p "$SDK_DIR/tools/lib"
+          # 只复制 bin 和 lib 里面的文件，不要套娃
+          cp /tmp/cmdline-tools/bin/* "$SDK_DIR/tools/bin/" || true
+          cp -r /tmp/cmdline-tools/lib/* "$SDK_DIR/tools/lib/" || true
           
-          # 3. 手动注入许可协议，绝不弹窗
+          # 手动注入许可协议，绝不弹窗
           mkdir -p "$SDK_DIR/licenses"
           echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_DIR/licenses/android-sdk-license"
           echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" >> "$SDK_DIR/licenses/android-sdk-license"
@@ -52,7 +54,6 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
-      # 创建 4GB 虚拟内存
       - name: Create Swap Space
         run: |
           sudo swapoff /swapfile || true
@@ -64,7 +65,6 @@ jobs:
 
       - name: Configure and Build with Buildozer
         env:
-          # 【核心修复 2】把环境变量直接指向我们伪造的目录，它就不会去别的地方找了
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
@@ -76,7 +76,7 @@ jobs:
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # 强制跳过检查
+          # 强制跳过检查和协议
           echo "android.skip_update = True" >> buildozer.spec
           echo "android.accept_sdk_license = True" >> buildozer.spec
           
