@@ -21,13 +21,28 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # 【关键点 1】直接用官方 Action 准备好 Android SDK 和 NDK，不需要下载
+      # 1. 使用官方 Action 准备基础 SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: '9.0'
           packages: 'platform-tools'
           accept-android-sdk-licenses: true
+
+      # 2. 提前安装它报错缺少的 build-tools;37.0.0，并执行“移花接木”魔法
+      - name: Pre-install Build Tools & Symlink SDK
+        run: |
+          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin
+          
+          # 使用官方 sdkmanager 预装 build-tools;37.0.0
+          echo "正在预装 build-tools;37.0.0..."
+          yes | sdkmanager "build-tools;37.0.0"
+          
+          # 【核心魔法】创建 Buildozer 期望的私有目录，并把系统 SDK 软链接过去
+          # 这样 Buildozer 打开目录一看，东西全在，就会跳过所有下载和协议询问
+          mkdir -p ~/.buildozer/android/platform/
+          rm -rf ~/.buildozer/android/platform/android-sdk
+          ln -s $ANDROID_HOME ~/.buildozer/android/platform/android-sdk
 
       - name: Install System Dependencies
         run: |
@@ -38,7 +53,7 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
-      # 创建 4GB 虚拟内存（Swap），防止编译时 OOM 被杀
+      # 3. 创建 4GB 虚拟内存（Swap）
       - name: Create Swap Space
         run: |
           sudo swapoff /swapfile || true
@@ -51,27 +66,23 @@ jobs:
 
       - name: Configure and Build with Buildozer
         env:
-          APP_ANDROID_ACCEPT_SDK_LICENSE: 1
-          # 【关键点 2】把 Buildozer 指向官方预装好的 SDK 路径
           ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/25.2.9519653
         run: |
           buildozer init
           
-          # 修改依赖与配置
+          # 修改依赖
           sed -i 's/# requirements = python3,kivy/requirements = python3,kivy==2.3.0,bleak==0.22.2,pyjnius/' buildozer.spec
           sed -i 's/# android.permissions = INTERNET/android.permissions = BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION/' buildozer.spec
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # 【关键点 3】告诉 Buildozer 直接用系统的 SDK，不要再去下载了！
-          echo "android.sdk_path = /usr/local/lib/android/sdk" >> buildozer.spec
-          echo "android.ndk_path = /usr/local/lib/android/sdk/ndk/25.2.9519653" >> buildozer.spec
+          # 跳过所有更新和检查
           echo "android.skip_update = True" >> buildozer.spec
           echo "android.accept_sdk_license = True" >> buildozer.spec
           
-          echo "开始打包..."
-          # 加上这一句，防止 buildozer 试图运行交互式命令
+          echo "开始打包，这次不会再卡在 SDK 下载了..."
+          # 强制让 p4a 接受协议，作为最后一道保险
           export P4A_ACCEPT_SDK_LICENSE=1
           buildozer android debug
 
