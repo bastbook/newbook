@@ -21,28 +21,27 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # 1. 使用官方 Action 准备基础 SDK
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: '9.0'
-          packages: 'platform-tools'
-          accept-android-sdk-licenses: true
-
-      # 2. 提前安装它报错缺少的 build-tools;37.0.0，并执行“移花接木”魔法
-      - name: Pre-install Build Tools & Symlink SDK
+      # 【核心修复 1】在 Buildozer 私有目录里，亲手造出它想要的老旧目录结构
+      - name: Pre-build Buildozer SDK environment
         run: |
-          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin
+          echo "正在为 Buildozer 伪造完美的 SDK 环境..."
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR"
           
-          # 使用官方 sdkmanager 预装 build-tools;37.0.0
-          echo "正在预装 build-tools;37.0.0..."
-          yes | sdkmanager "build-tools;37.0.0"
+          # 1. 下载最新的命令行工具
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/
           
-          # 【核心魔法】创建 Buildozer 期望的私有目录，并把系统 SDK 软链接过去
-          # 这样 Buildozer 打开目录一看，东西全在，就会跳过所有下载和协议询问
-          mkdir -p ~/.buildozer/android/platform/
-          rm -rf ~/.buildozer/android/platform/android-sdk
-          ln -s $ANDROID_HOME ~/.buildozer/android/platform/android-sdk
+          # 2. 把工具塞进它非要找的 tools 目录里
+          mkdir -p "$SDK_DIR/tools/bin"
+          cp -r /tmp/cmdline-tools/* "$SDK_DIR/tools/bin/"
+          
+          # 3. 手动注入许可协议，绝不弹窗
+          mkdir -p "$SDK_DIR/licenses"
+          echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_DIR/licenses/android-sdk-license"
+          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" >> "$SDK_DIR/licenses/android-sdk-license"
+          echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > "$SDK_DIR/licenses/android-sdk-preview-license"
+          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$SDK_DIR/licenses/google-tv-preview-license"
 
       - name: Install System Dependencies
         run: |
@@ -53,7 +52,7 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
-      # 3. 创建 4GB 虚拟内存（Swap）
+      # 创建 4GB 虚拟内存
       - name: Create Swap Space
         run: |
           sudo swapoff /swapfile || true
@@ -62,12 +61,12 @@ jobs:
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
-          sudo swapon --show
 
       - name: Configure and Build with Buildozer
         env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/25.2.9519653
+          # 【核心修复 2】把环境变量直接指向我们伪造的目录，它就不会去别的地方找了
+          ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
+          ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
         run: |
           buildozer init
           
@@ -77,12 +76,11 @@ jobs:
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # 跳过所有更新和检查
+          # 强制跳过检查
           echo "android.skip_update = True" >> buildozer.spec
           echo "android.accept_sdk_license = True" >> buildozer.spec
           
-          echo "开始打包，这次不会再卡在 SDK 下载了..."
-          # 强制让 p4a 接受协议，作为最后一道保险
+          echo "开始终极打包..."
           export P4A_ACCEPT_SDK_LICENSE=1
           buildozer android debug
 
