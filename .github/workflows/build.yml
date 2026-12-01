@@ -35,13 +35,16 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
-      # 创建虚拟内存，防止编译时 OOM
+      # 创建 4GB 虚拟内存，解决编译时内存不足的问题（使用 dd 命令，兼容性最好）
       - name: Create Swap Space
         run: |
-          sudo fallocate -l 4G /swapfile
+          sudo swapoff /swapfile || true
+          sudo rm -f /swapfile
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=4096
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
+          sudo swapon --show
 
       - name: Configure and Build with Buildozer
         env:
@@ -50,20 +53,19 @@ jobs:
         run: |
           buildozer init
           
-          # 修改依赖与配置，锁定版本防报错
+          # 修改依赖与配置，锁定稳定版本
           sed -i 's/# requirements = python3,kivy/requirements = python3,kivy==2.3.0,bleak==0.22.2,pyjnius/' buildozer.spec
           sed -i 's/# android.permissions = INTERNET/android.permissions = BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION/' buildozer.spec
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # 【核武器修复】强行给 Buildozer 的私有目录写入所有已知的协议哈希，不让它再弹窗
+          # 【核心修复】强行给 Buildozer 的私有目录写入所有已知的协议哈希，跳过弹窗
           echo "正在注入许可协议..."
           mkdir -p ~/.buildozer/android/platform/android-sdk/licenses
           echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > ~/.buildozer/android/platform/android-sdk/licenses/android-sdk-license
           echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" >> ~/.buildozer/android/platform/android-sdk/licenses/android-sdk-license
           echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > ~/.buildozer/android/platform/android-sdk/licenses/android-sdk-preview-license
           echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > ~/.buildozer/android/platform/android-sdk/licenses/google-tv-preview-license
-          echo -e "\n601085b94cd77f0b54ff86406957099ebe79c4d6" > ~/.buildozer/android/platform/android-sdk/licenses/android-googletv-license
           
           echo "开始打包..."
           buildozer android debug
