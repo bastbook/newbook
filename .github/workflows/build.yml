@@ -21,10 +21,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      # 【关键点 1】直接用官方 Action 准备好 Android SDK 和 NDK，不需要下载
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
+          cmdline-tools-version: '9.0'
           packages: 'platform-tools'
+          accept-android-sdk-licenses: true
 
       - name: Install System Dependencies
         run: |
@@ -35,7 +38,7 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
-      # 创建虚拟内存，防止编译时 OOM
+      # 创建 4GB 虚拟内存（Swap），防止编译时 OOM 被杀
       - name: Create Swap Space
         run: |
           sudo swapoff /swapfile || true
@@ -49,38 +52,27 @@ jobs:
       - name: Configure and Build with Buildozer
         env:
           APP_ANDROID_ACCEPT_SDK_LICENSE: 1
+          # 【关键点 2】把 Buildozer 指向官方预装好的 SDK 路径
           ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/25.2.9519653
         run: |
           buildozer init
           
-          # 修改依赖与配置，锁定稳定版本
+          # 修改依赖与配置
           sed -i 's/# requirements = python3,kivy/requirements = python3,kivy==2.3.0,bleak==0.22.2,pyjnius/' buildozer.spec
           sed -i 's/# android.permissions = INTERNET/android.permissions = BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION/' buildozer.spec
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # =====================================================================
-          # 【终极修复】强行提前把 sdkmanager 放入 Buildozer 期望的特定路径
-          # =====================================================================
-          echo "正在为 Buildozer 准备 sdkmanager 专属路径..."
-          TARGET_DIR="$HOME/.buildozer/android/platform/android-sdk/tools"
-          mkdir -p "$TARGET_DIR"
+          # 【关键点 3】告诉 Buildozer 直接用系统的 SDK，不要再去下载了！
+          echo "android.sdk_path = /usr/local/lib/android/sdk" >> buildozer.spec
+          echo "android.ndk_path = /usr/local/lib/android/sdk/ndk/25.2.9519653" >> buildozer.spec
+          echo "android.skip_update = True" >> buildozer.spec
+          echo "android.accept_sdk_license = True" >> buildozer.spec
           
-          # 下载官方的命令行工具
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O /tmp/cmdline-tools.zip
-          unzip -q /tmp/cmdline-tools.zip -d /tmp/
-          
-          # 将解压出来的 cmdline-tools 里的内容全部塞进它想要的 tools 目录
-          mv /tmp/cmdline-tools/* "$TARGET_DIR/"
-          
-          # 注入许可协议，防止卡死
-          mkdir -p ~/.buildozer/android/platform/android-sdk/licenses
-          echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > ~/.buildozer/android/platform/android-sdk/licenses/android-sdk-license
-          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" >> ~/.buildozer/android/platform/android-sdk/licenses/android-sdk-license
-          echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > ~/.buildozer/android/platform/android-sdk/licenses/android-sdk-preview-license
-          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > ~/.buildozer/android/platform/android-sdk/licenses/google-tv-preview-license
-          
-          echo "环境完美，开始打包..."
+          echo "开始打包..."
+          # 加上这一句，防止 buildozer 试图运行交互式命令
+          export P4A_ACCEPT_SDK_LICENSE=1
           buildozer android debug
 
       - name: Upload APK
