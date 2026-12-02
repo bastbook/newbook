@@ -1,4 +1,4 @@
-"""简易 UI（Kivy）：一个大按钮开门 + 设置 / 扫描 / 日志三个页面。"""
+"""简易 UI（Kivy）- 美化版。"""
 from __future__ import annotations
 import threading
 import time
@@ -13,7 +13,7 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Rectangle, RoundedRectangle
+from kivy.graphics import Color, RoundedRectangle, Line
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -26,73 +26,94 @@ from kivy.uix.textinput import TextInput
 from config import ConfigError, describe, load, parse_payload, save, validate
 from door import DoorError, DoorOpener, BleError, create_transport
 
-BG = (0.957, 0.965, 0.976, 1)
-PANEL = (1.0, 1.0, 1.0, 1)
-INK = (0.106, 0.141, 0.188, 1)
-MUTED = (0.42, 0.447, 0.502, 1)
-LINE = (0.886, 0.902, 0.933, 1)
-ACCENT = (0.184, 0.427, 0.965, 1)
-OK = (0.082, 0.502, 0.239, 1)
-BAD = (0.788, 0.098, 0.098, 1)
+# --- 全局配色方案 (现代、柔和) ---
+BG = (0.96, 0.97, 0.98, 1)  # 背景色：浅灰白
+CARD_BG = (1.0, 1.0, 1.0, 1)  # 卡片/面板背景：纯白
+INK = (0.11, 0.15, 0.20, 1)  # 主文字：深灰蓝
+MUTED = (0.45, 0.50, 0.56, 1)  # 辅助文字：灰色
+ACCENT = (0.23, 0.51, 0.96, 1)  # 主色调：高级蓝
+ACCENT_DOWN = (0.18, 0.42, 0.85, 1)  # 按下时的蓝色
+OK = (0.06, 0.60, 0.36, 1)  # 成功：深绿
+BAD = (0.85, 0.25, 0.25, 1)  # 失败：柔和红
+BORDER = (0.88, 0.90, 0.92, 1)  # 边框线颜色
 
 KIND = {
-    "primary": (ACCENT, (1, 1, 1, 1)),
-    "ghost": (PANEL, INK),
-    "danger": (PANEL, BAD),
+    "primary": (ACCENT, (1, 1, 1, 1)),  # 主按钮：蓝底白字
+    "ghost": (CARD_BG, INK),  # 次要按钮：白底黑字
+    "danger": (CARD_BG, BAD),  # 危险按钮
 }
 
 FONT = "Roboto"
 FONT_CANDIDATES = (
     "/system/fonts/NotoSansCJK-Regular.ttc",
-    "/system/fonts/NotoSansSC-Regular.otf",
-    "/system/fonts/DroidSansFallback.ttf",
     "C:/Windows/Fonts/msyh.ttc",
-    "C:/Windows/Fonts/simhei.ttf",
     "/System/Library/Fonts/PingFang.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 )
+
 
 def register_cjk_font() -> str:
     for candidate in FONT_CANDIDATES:
         path = Path(candidate)
-        if not path.exists():
-            continue
-        try:
-            LabelBase.register(name="CJK", fn_regular=str(path))
-            return "CJK"
-        except Exception:
-            continue
+        if path.exists():
+            try:
+                LabelBase.register(name="CJK", fn_regular=str(path))
+                return "CJK"
+            except Exception:
+                pass
     return "Roboto"
 
-class Box(BoxLayout):
-    def __init__(self, bg=BG, radius=0, **kw):
+
+# --- 自定义圆角卡片布局 ---
+class Card(BoxLayout):
+    def __init__(self, bg=CARD_BG, radius=16, **kw):
         super().__init__(**kw)
         with self.canvas.before:
             self._color = Color(*bg)
-            if radius:
-                self._rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(radius)])
-            else:
-                self._rect = Rectangle(pos=self.pos, size=self.size)
+            self._rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(radius)])
         self.bind(pos=self._sync, size=self._sync)
 
     def _sync(self, *_):
         self._rect.pos = self.pos
         self._rect.size = self.size
 
-    def set_bg(self, rgba):
-        self._color.rgba = rgba
 
-def text_label(text="", size=12, bold=False, color=INK, halign="left", wrap=True, **kw) -> Label:
+# --- 自定义圆角按钮 ---
+class ModernButton(Button):
+    def __init__(self, bg_color, text_color, radius=12, **kw):
+        super().__init__(**kw)
+        self.background_normal = ""
+        self.background_down = ""
+        self.background_color = (0, 0, 0, 0)  # 隐藏默认背景
+        self.color = text_color
+        self.font_name = FONT
+        self.font_size = sp(15)
+        self.bold = True
+        self._bg_color = bg_color
+        self._radius = radius
+
+        with self.canvas.before:
+            self._color = Color(*bg_color)
+            self._rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(radius)])
+
+        self.bind(pos=self._sync, size=self._sync, state=self._on_state)
+
+    def _sync(self, *_):
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+
+    def _on_state(self, instance, value):
+        # 按下时颜色变深一点
+        if value == 'down':
+            r, g, b, a = self._bg_color
+            self._color.rgba = (max(0, r - 0.1), max(0, g - 0.1), max(0, b - 0.1), a)
+        else:
+            self._color.rgba = self._bg_color
+
+
+def text_label(text="", size=14, bold=False, color=INK, halign="left", wrap=True, **kw) -> Label:
     lbl = Label(
-        text=text,
-        font_name=FONT,
-        font_size=sp(size),
-        bold=bold,
-        color=color,
-        halign=halign,
-        valign="middle",
-        size_hint_y=None,
-        **kw,
+        text=text, font_name=FONT, font_size=sp(size), bold=bold, color=color,
+        halign=halign, valign="middle", size_hint_y=None, **kw,
     )
     if wrap:
         lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
@@ -102,62 +123,64 @@ def text_label(text="", size=12, bold=False, color=INK, halign="left", wrap=True
         lbl.height = dp(size + 8)
     return lbl
 
-def action_button(text, on_release, kind="primary", height=48, **kw) -> Button:
+
+def action_button(text, on_release, kind="primary", height=50, **kw) -> Button:
     bg, fg = KIND[kind]
     kw.setdefault("size_hint_y", None)
     kw.setdefault("height", dp(height))
-    btn = Button(
-        text=text,
-        font_name=FONT,
-        font_size=sp(15),
-        bold=True,
-        color=fg,
-        background_normal="",
-        background_down="",
-        background_color=bg,
-        **kw,
-    )
+    btn = ModernButton(bg_color=bg, text_color=fg, text=text, **kw)
     btn.bind(on_release=lambda *_: on_release())
     return btn
 
+
 def field(label_text: str, value: str, hint: str = "", numeric: bool = False) -> tuple:
-    box = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(66), spacing=dp(2))
-    box.add_widget(text_label(label_text, 11, False, MUTED))
+    box = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(75), spacing=dp(4))
+    box.add_widget(text_label(label_text, 12, True, MUTED))
+
+    # 输入框外框（带圆角）
+    frame = Card(bg=(1, 1, 1, 1), radius=8, orientation="vertical", padding=[dp(2), dp(2)])
+
     ti = TextInput(
-        text=value,
-        multiline=False,
-        font_name=FONT,
-        font_size=sp(14),
-        size_hint_y=None,
-        height=dp(40),
-        padding=[dp(10), dp(11)],
+        text=value, multiline=False, font_name=FONT, font_size=sp(15),
+        size_hint_y=None, height=dp(42), padding=[dp(10), dp(12)],
+        background_normal="", background_active="", background_color=(0.98, 0.98, 0.98, 1),
+        foreground_color=INK, cursor_color=ACCENT,
         input_filter="float" if numeric else None,
     )
-    box.add_widget(ti)
-    if hint:
-        ti.hint_text = hint
+    if hint: ti.hint_text = hint
+    frame.add_widget(ti)
+    box.add_widget(frame)
     return box, ti
 
+
+# ---------------- 主界面 ----------------
 class MainScreen(Screen):
     def __init__(self, app: "DoorApp", **kw):
         super().__init__(**kw)
         self.app = app
-        root = Box(bg=BG, orientation="vertical", padding=[dp(20), dp(18)], spacing=dp(10))
+        root = BoxLayout(orientation="vertical", padding=[dp(20), dp(30)], spacing=dp(15))
 
-        root.add_widget(text_label("蓝牙门禁", 22, True, INK))
-        self.status = text_label("就绪", 15, True, MUTED)
-        root.add_widget(self.status)
-        self.detail = text_label("", 10, False, MUTED)
-        root.add_widget(self.detail)
+        # 顶部信息区
+        header = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(5))
+        header.add_widget(text_label("蓝牙门禁", 26, True, INK))
+        self.status = text_label("准备就绪", 16, True, MUTED)
+        header.add_widget(self.status)
+        self.detail = text_label("", 12, False, MUTED)
+        header.add_widget(self.detail)
+        root.add_widget(header)
 
+        # 中间大按钮区
         self.open_btn = action_button("开 门", app.open_door, "primary", size_hint_y=1)
+        # 让按钮文字大一点
+        self.open_btn.font_size = sp(24)
         root.add_widget(self.open_btn)
 
-        grid = GridLayout(cols=2, spacing=dp(8), size_hint_y=None, height=dp(110))
-        grid.add_widget(action_button("设置", app.go_settings, "ghost", height=50))
-        grid.add_widget(action_button("扫描设备", app.go_scan, "ghost", height=50))
-        grid.add_widget(action_button("查看服务", app.probe_services, "ghost", height=50))
-        grid.add_widget(action_button("日志", app.go_log, "ghost", height=50))
+        # 底部网格按钮区
+        grid = GridLayout(cols=2, spacing=dp(12), size_hint_y=None, height=dp(120))
+        grid.add_widget(action_button("设置", app.go_settings, "ghost", height=54))
+        grid.add_widget(action_button("扫描设备", app.go_scan, "ghost", height=54))
+        grid.add_widget(action_button("查看服务", app.probe_services, "ghost", height=54))
+        grid.add_widget(action_button("日志", app.go_log, "ghost", height=54))
         root.add_widget(grid)
 
         self.add_widget(root)
@@ -165,28 +188,31 @@ class MainScreen(Screen):
     def refresh(self) -> None:
         self.detail.text = describe(self.app.settings)
 
+
+# ---------------- 设置 ----------------
 class SettingsScreen(Screen):
     def __init__(self, app: "DoorApp", **kw):
         super().__init__(**kw)
         self.app = app
-        root = Box(bg=BG, orientation="vertical", padding=[dp(16), dp(12)], spacing=dp(8))
+        root = BoxLayout(orientation="vertical", padding=[dp(16), dp(16)], spacing=dp(10))
 
-        header = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-        header.add_widget(text_label("设置", 18, True, INK))
-        header.add_widget(action_button("返回", app.go_home, "ghost", height=38, size_hint_x=None, width=dp(72)))
+        # 顶部导航栏
+        header = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        header.add_widget(text_label("设置", 20, True, INK))
+        header.add_widget(action_button("返回", app.go_home, "ghost", height=40, size_hint_x=None, width=dp(72)))
         root.add_widget(header)
 
         scroll = ScrollView(size_hint=(1, 1))
-        form = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(4), padding=[0, dp(4)])
+        form = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(8), padding=[0, dp(10)])
         form.bind(minimum_height=form.setter("height"))
 
         cfg = app.settings
         self.inputs = {}
 
         specs = (
-            ("device_address", "门禁 MAC 地址", "AA:BB:CC:DD:EE:FF"),
+            ("device_address", "门禁 MAC 地址（推荐）", "AA:BB:CC:DD:EE:FF"),
             ("device_name", "或设备广播名", "DoorLock"),
-            ("service_uuid", "服务 UUID（可留空）", "0000ffe0-…"),
+            ("service_uuid", "服务 UUID", "0000ffe0-…"),
             ("write_uuid", "写入特征值 UUID（必填）", "0000ffe1-…"),
             ("payload_hex", "开门指令（十六进制）", "a50101"),
         )
@@ -195,15 +221,15 @@ class SettingsScreen(Screen):
             self.inputs[key] = ti
             form.add_widget(box)
 
-        box, ti = field("或文本指令", str(cfg.get("payload_text", "")), "OPEN")
+        box, ti = field("文本指令（如无 Hex）", str(cfg.get("payload_text", "")), "OPEN")
         self.inputs["payload_text"] = ti
         form.add_widget(box)
 
         for key, label, hint in (
-            ("connect_timeout", "连接超时（秒）", "12"),
-            ("write_timeout", "写入超时（秒）", "4"),
-            ("scan_timeout", "扫描时长（秒）", "8"),
-            ("open_delay", "写入后等待（秒）", "0.2"),
+                ("connect_timeout", "连接超时 (秒)", "12"),
+                ("write_timeout", "写入超时 (秒)", "4"),
+                ("scan_timeout", "扫描时长 (秒)", "8"),
+                ("open_delay", "写入后等待 (秒)", "0.2"),
         ):
             box, ti = field(label, str(cfg.get(key, "")), hint, numeric=True)
             self.inputs[key] = ti
@@ -211,23 +237,21 @@ class SettingsScreen(Screen):
 
         self.response_btn = action_button(
             self._response_text(cfg.get("write_with_response", False)),
-            self.toggle_response,
-            "ghost",
-            height=44,
+            self.toggle_response, "ghost", height=48,
         )
         form.add_widget(self.response_btn)
 
-        form.add_widget(action_button("保存", self.save, "primary", height=50))
+        form.add_widget(action_button("保存配置", self.save, "primary", height=54))
         scroll.add_widget(form)
         root.add_widget(scroll)
 
-        self.hint_label = text_label("", 10, False, MUTED)
+        self.hint_label = text_label("", 12, True, BAD, halign="center")
         root.add_widget(self.hint_label)
         self.add_widget(root)
 
     @staticmethod
     def _response_text(with_response: bool) -> str:
-        return "写入方式：等待回执" if with_response else "写入方式：无回执"
+        return "写入方式：等待回执（更稳）" if with_response else "写入方式：无回执（更快）"
 
     def refresh(self) -> None:
         cfg = self.app.settings
@@ -256,26 +280,28 @@ class SettingsScreen(Screen):
         path = save(self.app.settings)
         self.app.log(f"配置已保存到 {path}")
         self.hint_label.color = OK
-        self.hint_label.text = "已保存"
+        self.hint_label.text = "保存成功"
         self.app.go_home()
 
+
+# ---------------- 扫描 ----------------
 class ScanScreen(Screen):
     def __init__(self, app: "DoorApp", **kw):
         super().__init__(**kw)
         self.app = app
-        root = Box(bg=BG, orientation="vertical", padding=[dp(16), dp(12)], spacing=dp(8))
+        root = BoxLayout(orientation="vertical", padding=[dp(16), dp(16)], spacing=dp(10))
 
-        header = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-        header.add_widget(text_label("扫描设备", 18, True, INK))
-        header.add_widget(action_button("刷新", app.scan_devices, "ghost", height=38, size_hint_x=None, width=dp(72)))
-        header.add_widget(action_button("返回", app.go_home, "ghost", height=38, size_hint_x=None, width=dp(72)))
+        header = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        header.add_widget(text_label("扫描设备", 20, True, INK))
+        header.add_widget(action_button("刷新", app.scan_devices, "ghost", height=40, size_hint_x=None, width=dp(72)))
+        header.add_widget(action_button("返回", app.go_home, "ghost", height=40, size_hint_x=None, width=dp(72)))
         root.add_widget(header)
 
-        self.hint = text_label("点一个设备，会自动填好", 10, False, MUTED)
+        self.hint = text_label("请确保门禁已上电，并在 1~2 米内", 12, False, MUTED)
         root.add_widget(self.hint)
 
         scroll = ScrollView(size_hint=(1, 1))
-        self.list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6), padding=[0, dp(4)])
+        self.list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(8), padding=[0, dp(10)])
         self.list_box.bind(minimum_height=self.list_box.setter("height"))
         scroll.add_widget(self.list_box)
         root.add_widget(scroll)
@@ -284,36 +310,38 @@ class ScanScreen(Screen):
     def show_devices(self, devices) -> None:
         self.list_box.clear_widgets()
         if not devices:
-            self.list_box.add_widget(text_label("没扫到设备，请确认蓝牙已开启", 11, False, MUTED))
+            self.list_box.add_widget(text_label("没扫到设备", 13, False, MUTED))
             return
         for device in devices:
-            # 真实设备的名字可能是 None，需要处理一下
             name = device.name or "未知设备"
-            label_text = f"{name} ({device.address})"
-            self.list_box.add_widget(
-                action_button(
-                    label_text,
-                    lambda d=device: self.app.pick_device(d),
-                    "ghost",
-                    height=64,
-                )
+            btn = action_button(
+                f"[b]{name}[/b]\n[color=#7f8c8d]{device.address}[/color]",
+                lambda d=device: self.app.pick_device(d),
+                "ghost", height=72,
             )
+            btn.markup = True  # 允许使用粗体和颜色标签
+            self.list_box.add_widget(btn)
 
+
+# ---------------- 日志 ----------------
 class LogScreen(Screen):
     def __init__(self, app: "DoorApp", **kw):
         super().__init__(**kw)
         self.app = app
-        root = Box(bg=BG, orientation="vertical", padding=[dp(16), dp(12)], spacing=dp(8))
+        root = BoxLayout(orientation="vertical", padding=[dp(16), dp(16)], spacing=dp(10))
 
-        header = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-        header.add_widget(text_label("日志", 18, True, INK))
-        header.add_widget(action_button("清空", self.clear, "ghost", height=38, size_hint_x=None, width=dp(66)))
-        header.add_widget(action_button("返回", app.go_home, "ghost", height=38, size_hint_x=None, width=dp(66)))
+        header = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        header.add_widget(text_label("运行日志", 20, True, INK))
+        header.add_widget(action_button("清空", self.clear, "ghost", height=40, size_hint_x=None, width=dp(66)))
+        header.add_widget(action_button("返回", app.go_home, "ghost", height=40, size_hint_x=None, width=dp(66)))
         root.add_widget(header)
 
         scroll = ScrollView(size_hint=(1, 1))
-        self.body = text_label("", 10, False, INK, halign="left")
-        scroll.add_widget(self.body)
+        # 给日志加个白色卡片背景
+        card = Card(bg=CARD_BG, radius=12, orientation="vertical", padding=[dp(10), dp(10)])
+        self.body = text_label("", 11, False, INK, halign="left")
+        card.add_widget(self.body)
+        scroll.add_widget(card)
         root.add_widget(scroll)
         self.add_widget(root)
 
@@ -324,6 +352,8 @@ class LogScreen(Screen):
         self.app.logs.clear()
         self.refresh()
 
+
+# ---------------- App ----------------
 class DoorApp(App):
     title = "蓝牙门禁"
 
@@ -345,7 +375,7 @@ class DoorApp(App):
         self.door = DoorOpener(self.transport, self.settings, logger=self.log)
         self.log(f"启动，平台：{getattr(self.transport, 'name', 'unknown')}")
 
-        self.sm = ScreenManager(transition=SlideTransition(duration=0.1))
+        self.sm = ScreenManager(transition=SlideTransition(duration=0.15))
         self.main = MainScreen(self, name="main")
         self.settings_screen = SettingsScreen(self, name="settings")
         self.scan_screen = ScanScreen(self, name="scan")
@@ -358,7 +388,7 @@ class DoorApp(App):
         return self.sm
 
     def _on_key(self, window, key, *_args) -> bool:
-        if key == 27:
+        if key == 27:  # Esc / Android 返回键
             self.go_home()
             return True
         return False
@@ -383,6 +413,9 @@ class DoorApp(App):
         self.busy = busy
         self.main.open_btn.disabled = busy
         self.main.open_btn.text = text if busy else "开 门"
+        self.main.open_btn.background_color = (0.7, 0.7, 0.7, 1) if busy else (0, 0, 0, 0)
+        self.main.open_btn._bg_color = (0.7, 0.7, 0.7, 1) if busy else ACCENT
+        self.main.open_btn._on_state(None, "normal")
 
     def go_home(self) -> None:
         self.main.refresh()
@@ -430,10 +463,10 @@ class DoorApp(App):
     def scan_devices(self) -> None:
         if self.busy:
             return
-        self.scan_screen.hint.text = "扫描中，请稍等…"
+        self.scan_screen.hint.text = "正在扫描，请稍等…"
         self._set_busy(True)
         self.scan_screen.list_box.clear_widgets()
-        self.scan_screen.list_box.add_widget(text_label("扫描中…", 11, False, MUTED))
+        self.scan_screen.list_box.add_widget(text_label("扫描中…", 12, False, MUTED))
 
         def worker():
             try:
@@ -451,7 +484,7 @@ class DoorApp(App):
     def _scan_done(self, devices) -> None:
         self._set_busy(False)
         self.scan_screen.hint.color = MUTED
-        self.scan_screen.hint.text = f"扫到 {len(devices)} 个设备，点一个填进设置"
+        self.scan_screen.hint.text = f"扫到 {len(devices)} 个设备，点选填入"
         self.scan_screen.show_devices(devices)
         self.log(f"扫描完成，{len(devices)} 个设备")
 
@@ -512,8 +545,6 @@ class DoorApp(App):
     def on_pause(self):
         return True
 
-def run() -> None:
-    DoorApp().run()
 
 if __name__ == "__main__":
-    run()
+    DoorApp().run()
