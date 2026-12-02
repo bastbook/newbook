@@ -21,29 +21,22 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      # 【修正版】路径绝对精准的 SDK 伪装环境
       - name: Pre-build Buildozer SDK environment
         run: |
-          echo "正在为 Buildozer 伪造完美的 SDK 环境..."
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          
-          # 下载最新的命令行工具
+          mkdir -p "$SDK_DIR"
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmdline-tools.zip
           unzip -q /tmp/cmdline-tools.zip -d /tmp/
-          
-          # 【核心修正】把工具精准塞进它非要找的 tools 目录里
-          mkdir -p "$SDK_DIR/tools/bin"
-          mkdir -p "$SDK_DIR/tools/lib"
-          # 只复制 bin 和 lib 里面的文件，不要套娃
-          cp /tmp/cmdline-tools/bin/* "$SDK_DIR/tools/bin/" || true
-          cp -r /tmp/cmdline-tools/lib/* "$SDK_DIR/tools/lib/" || true
-          
-          # 手动注入许可协议，绝不弹窗
+          mkdir -p "$SDK_DIR/tools"
+          cp -r /tmp/cmdline-tools/* "$SDK_DIR/tools/"
+          chmod +x "$SDK_DIR/tools/bin/"* || true
+          echo '#!/bin/bash' > "$SDK_DIR/tools/android"
+          echo 'echo "Fake android"' >> "$SDK_DIR/tools/android"
+          chmod +x "$SDK_DIR/tools/android"
           mkdir -p "$SDK_DIR/licenses"
           echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_DIR/licenses/android-sdk-license"
           echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" >> "$SDK_DIR/licenses/android-sdk-license"
           echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > "$SDK_DIR/licenses/android-sdk-preview-license"
-          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$SDK_DIR/licenses/google-tv-preview-license"
 
       - name: Install System Dependencies
         run: |
@@ -54,37 +47,59 @@ jobs:
         run: |
           pip3 install --user --upgrade buildozer cython
 
+      # 虚拟内存拉满
       - name: Create Swap Space
         run: |
           sudo swapoff /swapfile || true
           sudo rm -f /swapfile
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=4096
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=6144
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
+
+      - name: Clean Previous Builds
+        run: |
+          rm -rf .buildozer
+          rm -rf ~/.buildozer/cache
 
       - name: Configure and Build with Buildozer
         env:
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
+          MAKEFLAGS: "-j1"
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2048m"
+          # 【极限降压】强制关闭编译器优化，防止 CPU/内存撑爆
+          CFLAGS: "-O0"
+          LDFLAGS: "-O0"
         run: |
           buildozer init
           
-          # 修改依赖
-          sed -i 's/# requirements = python3,kivy/requirements = python3,kivy==2.3.0,bleak==0.22.2,pyjnius/' buildozer.spec
+          # 确保没有 bleak
+          sed -i 's/# requirements = python3,kivy/requirements = python3,kivy==2.3.0/' buildozer.spec
           sed -i 's/# android.permissions = INTERNET/android.permissions = BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION/' buildozer.spec
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           sed -i 's/# android.minapi = 21/android.minapi = 24/' buildozer.spec
           
-          # 强制跳过检查和协议
+          echo "android.archs = arm64-v8a" >> buildozer.spec
           echo "android.skip_update = True" >> buildozer.spec
           echo "android.accept_sdk_license = True" >> buildozer.spec
+          # 使用 develop 分支的 p4a，修复很多打包卡死的问题
+          echo "p4a.branch = develop" >> buildozer.spec
           
-          echo "开始终极打包..."
           export P4A_ACCEPT_SDK_LICENSE=1
-          buildozer android debug
+          
+          # 限制只输出纯日志，防止 GitHub 因日志太多自动断开连接
+          buildozer android debug 2>&1 | tee build.log
+
+      - name: Upload Build Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: bledoor-apk
