@@ -50,7 +50,7 @@ jobs:
         run: |
           sudo swapoff /swapfile || true
           sudo rm -f /swapfile
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=6144
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=4096
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
@@ -61,11 +61,12 @@ jobs:
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
           MAKEFLAGS: "-j1"
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2048m"
-          CFLAGS: "-O0"
         run: |
           buildozer init
           
-          sed -i 's/# requirements = python3,kivy/requirements = python3,kivy==2.3.0,bleak,pyjnius/' buildozer.spec
+          # 核心：删掉 bleak！只留 kivy 和 pyjnius（直接调安卓接口）
+          sed -i 's/# requirements = python3,kivy/requirements = python3,kivy==2.3.0,pyjnius/' buildozer.spec
+          
           sed -i 's/# android.permissions = INTERNET/android.permissions = BLUETOOTH, BLUETOOTH_ADMIN, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION/' buildozer.spec
           sed -i 's/# android.api = 27/android.api = 33/' buildozer.spec
           
